@@ -1,0 +1,85 @@
+name: Playwright Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Run Playwright Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      # Run browser matrix in parallel
+      fail-fast: false       # Don't cancel other browsers if one fails
+      matrix:
+        browser: [chromium, firefox]
+
+    steps:
+      # ── Setup ───────────────────────────────────────────────────────────────
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Install browsers — each CI run needs fresh browsers
+      # --with-deps installs OS-level browser dependencies automatically
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      # ── Run Tests ────────────────────────────────────────────────────────────
+      - name: Run UI tests (${{ matrix.browser }})
+        run: npx playwright test --project=${{ matrix.browser }}
+        env:
+          # Keep credentials in GitHub Secrets — NEVER in code
+          # Settings → Secrets and variables → Actions
+          # TEST_USERNAME: ${{ secrets.TEST_USERNAME }}
+          # TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+          CI: true
+
+      - name: Run API tests
+        run: npx playwright test --project=api
+        # API tests run once (not per-browser)
+        if: matrix.browser == 'chromium'
+
+      # ── Reports & Artifacts ──────────────────────────────────────────────────
+      - name: Upload HTML report
+        uses: actions/upload-artifact@v4
+        if: always()     # Upload even if tests fail — crucial for debugging
+        with:
+          name: playwright-report-${{ matrix.browser }}
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Upload test results (traces, screenshots, videos)
+        uses: actions/upload-artifact@v4
+        if: failure()    # Only upload on failure — saves storage
+        with:
+          name: test-results-${{ matrix.browser }}
+          path: test-results/
+          retention-days: 7
+
+  # ── Slack Notification (optional — shows CI/CD awareness) ─────────────────
+  # notify:
+  #   needs: test
+  #   runs-on: ubuntu-latest
+  #   if: always()
+  #   steps:
+  #     - name: Notify Slack on failure
+  #       if: needs.test.result == 'failure'
+  #       uses: rtCamp/action-slack-notify@v2
+  #       env:
+  #         SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+  #         SLACK_MESSAGE: 'Playwright tests FAILED on ${{ github.ref }}'
